@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Guess the Number</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background-color: #f0f4f8;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+
+    .game-card {
+      background: white;
+      padding: 28px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+      text-align: center;
+      width: 100%;
+      max-width: 360px;
+      box-sizing: border-box;
+    }
+
+    select, input {
+      width: 100%;
+      padding: 12px;
+      font-size: 16px;
+      margin-bottom: 12px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      box-sizing: border-box;
+    }
+
+    .button-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    button {
+      flex: 1;
+      padding: 12px;
+      font-size: 15px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .guess-btn {
+      background-color: #2563eb;
+      color: white;
+    }
+
+    .reset-btn {
+      background-color: #e2e8f0;
+      color: #1e293b;
+    }
+
+    .range-track {
+      position: relative;
+      height: 12px;
+      background-color: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 14px 0 6px;
+    }
+
+    .range-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background-color: #2563eb;
+      border-radius: 999px;
+      min-width: 6px;
+      transition: left 0.25s ease, width 0.25s ease;
+    }
+
+    #rangeBounds {
+      font-size: 13px;
+      color: #64748b;
+      margin: 0 0 12px;
+    }
+
+    #message {
+      font-weight: bold;
+      min-height: 24px;
+      transition: color 0.2s;
+    }
+
+    #history, #bestScore, #lives {
+      color: #475569;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="game-card">
+    <h1>Guess the Number</h1>
+    <select id="difficulty" onchange="resetGame()">
+      <option value="easy">Easy (1–50, 7 lives)</option>
+      <option value="medium" selected>Medium (1–100, 7 lives)</option>
+      <option value="hard">Hard (1–500, 10 lives)</option>
+    </select>
+    <p id="rangeText">Pick a number between 1 and 100</p>
+
+    <div class="range-track">
+      <div id="rangeFill" class="range-fill"></div>
+    </div>
+    <p id="rangeBounds">Possible range: 1 – 100</p>
+
+    <input id="guessInput" type="number" inputmode="numeric" placeholder="Enter a number">
+    <div class="button-row">
+      <button class="guess-btn" onclick="checkGuess()">Guess</button>
+      <button class="reset-btn" onclick="resetGame()">Play Again</button>
+    </div>
+    <p id="message"></p>
+    <p id="lives">Lives left: 7</p>
+    <p id="attempts">Guesses: 0</p>
+    <p id="history">Previous guesses: none</p>
+    <p id="bestScore">Best score: --</p>
+  </div>
+
+  <script>
+    const levels = {
+      easy: { max: 50, lives: 7 },
+      medium: { max: 100, lives: 7 },
+      hard: { max: 500, lives: 10 }
+    };
+
+    let maxRange = 100;
+    let minPossible = 1;
+    let maxPossible = 100;
+    let livesLeft = 7;
+    let secretNumber = 0;
+    let guesses = 0;
+    let guessHistory = [];
+    let gameOver = false;
+    let audioCtx = null;
+
+    document.getElementById("guessInput").addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        checkGuess();
+      }
+    });
+
+    function playTone(freq, duration, delay = 0) {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const start = audioCtx.currentTime + delay;
+
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.15, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + duration);
+    }
+
+    function playSound(type) {
+      if (type === "win") {
+        playTone(523, 0.15, 0);
+        playTone(659, 0.15, 0.12);
+        playTone(784, 0.3, 0.24);
+      } else if (type === "lose") {
+        playTone(300, 0.2, 0);
+        playTone(180, 0.35, 0.18);
+      } else {
+        playTone(260, 0.1, 0);
+      }
+    }
+
+    function getProximity(guess) {
+      const ratio = Math.abs(guess - secretNumber) / maxRange;
+      if (ratio <= 0.05) return { label: "Scorching hot!", color: "#dc2626" };
+      if (ratio <= 0.15) return { label: "Warm!", color: "#ea580c" };
+      if (ratio <= 0.30) return { label: "Cool.", color: "#2563eb" };
+      return { label: "Freezing cold.", color: "#64748b" };
+    }
+
+    function updateRangeBar() {
+      const leftPercent = ((minPossible - 1) / maxRange) * 100;
+      const widthPercent = ((maxPossible - minPossible + 1) / maxRange) * 100;
+      const fill = document.getElementById("rangeFill");
+
+      fill.style.left = leftPercent + "%";
+      fill.style.width = widthPercent + "%";
+      document.getElementById("rangeBounds").textContent =
+        "Possible range: " + minPossible + " – " + maxPossible;
+    }
+
+    function checkGuess() {
+      if (gameOver) return;
+
+      const input = document.getElementById("guessInput");
+      const guess = Number(input.value);
+      const message = document.getElementById("message");
+
+      if (guess < 1 || guess > maxRange) {
+        message.style.color = "#475569";
+        message.textContent = "Please enter a number between 1 and " + maxRange + ".";
+        return;
+      }
+
+      guesses++;
+      guessHistory.push(guess);
+      document.getElementById("attempts").textContent = "Guesses: " + guesses;
+      document.getElementById("history").textContent = "Previous guesses: " + guessHistory.join(", ");
+
+      if (guess === secretNumber) {
+        gameOver = true;
+        minPossible = secretNumber;
+        maxPossible = secretNumber;
+        updateRangeBar();
+        message.style.color = "#16a34a";
+        message.textContent = "You got it in " + guesses + " guesses! The number was " + secretNumber + ".";
+        playSound("win");
+        updateBestScore();
+      } else {
+        if (guess < secretNumber && guess >= minPossible) {
+          minPossible = guess + 1;
+        } else if (guess > secretNumber && guess <= maxPossible) {
+          maxPossible = guess - 1;
+        }
+        updateRangeBar();
+
+        livesLeft--;
+        document.getElementById("lives").textContent = "Lives left: " + livesLeft;
+
+        if (livesLeft === 0) {
+          gameOver = true;
+          message.style.color = "#b91c1c";
+          message.textContent = "Out of lives! The number was " + secretNumber + ".";
+          playSound("lose");
+        } else {
+          const direction = guess < secretNumber ? "Too low" : "Too high";
+          const proximity = getProximity(guess);
+          message.style.color = proximity.color;
+          message.textContent = direction + " — " + proximity.label;
+          playSound("wrong");
+        }
+      }
+
+      input.value = "";
+      input.focus();
+    }
+
+    function updateBestScore() {
+      const difficulty = document.getElementById("difficulty").value;
+      const scoreKey = "bestScore_" + difficulty;
+      const currentBest = localStorage.getItem(scoreKey);
+
+      if (currentBest === null || guesses < Number(currentBest)) {
+        localStorage.setItem(scoreKey, guesses);
+        document.getElementById("bestScore").textContent = "Best score: " + guesses + " (New record!)";
+      }
+    }
+
+    function resetGame() {
+      const difficulty = document.getElementById("difficulty").value;
+      maxRange = levels[difficulty].max;
+      minPossible = 1;
+      maxPossible = maxRange;
+      livesLeft = levels[difficulty].lives;
+      secretNumber = Math.floor(Math.random() * maxRange) + 1;
+      guesses = 0;
+      guessHistory = [];
+      gameOver = false;
+
+      const message = document.getElementById("message");
+      message.style.color = "#1e293b";
+      message.textContent = "New game started! Make a guess.";
+
+      document.getElementById("rangeText").textContent = "Pick a number between 1 and " + maxRange;
+      document.getElementById("guessInput").value = "";
+      document.getElementById("lives").textContent = "Lives left: " + livesLeft;
+      document.getElementById("attempts").textContent = "Guesses: 0";
+      document.getElementById("history").textContent = "Previous guesses: none";
+
+      const savedBest = localStorage.getItem("bestScore_" + difficulty);
+      document.getElementById("bestScore").textContent = savedBest !== null
+        ? "Best score: " + savedBest
+        : "Best score: --";
+
+      updateRangeBar();
+      document.getElementById("guessInput").focus();
+    }
+
+    resetGame();
+  </script>
+</body>
+</html>
